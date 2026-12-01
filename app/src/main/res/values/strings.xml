@@ -82,6 +82,8 @@
     <string name="fish_voice_hint">The ID of a voice on fish.audio (open the voice and copy the ID from its page). Leave empty for the default voice.</string>
     <string name="custom_voice_key_hint">Any server with an OpenAI-compatible /audio/speech endpoint, such as Kokoro-FastAPI on your computer. A key is optional.</string>
     <string name="custom_voice_voice_hint">The voice name your server expects.</string>
+    <string name="gemini_key_hint">Get a key at aistudio.google.com → API keys. If you\'ve added a Gemini model, its key is used automatically.</string>
+    <string name="gemini_voice_hint">Kore, Puck, Zephyr, Charon, Fenrir, Leda, Aoede or any Gemini voice. Kore is the default. Set language to Hindi (hi-IN) by speaking Hindi.</string>
     <string name="section_assistant">Assistant</string>
     <string name="which_ai">Which AI answers</string>
     <string name="voice_command_language">Voice command language</string>

@@ -198,10 +198,11 @@ class Settings(context: Context) {
 
     /**
      * "kokoro" (natural on-device neural voice), "system" (Android text-to-speech), or the id of a
-     * cloud voice in [CLOUD_VOICES] ("openai", "elevenlabs", "fish", "custom").
+     * cloud voice in [CLOUD_VOICES] ("gemini", "openai", "elevenlabs", "fish", "custom").
+     * Personal build default is "gemini" (Hindi hi-IN, voice Kore) with the Gemini model key reused.
      */
     var voiceEngine: String
-        get() = prefs.getString("voice_engine", "kokoro")!!
+        get() = prefs.getString("voice_engine", "gemini")!!
         set(v) = prefs.edit().putString("voice_engine", v).apply()
 
     var kokoroSpeaker: Int
@@ -218,7 +219,7 @@ class Settings(context: Context) {
         val preset = CLOUD_VOICES.first { it.id == id }
         return CloudVoiceConfig(
             id = id,
-            apiKey = prefs.getString("tts_${id}_key", "")!!.ifEmpty { if (id == "openai") openAiKeyFromModels() else "" },
+            apiKey = prefs.getString("tts_${id}_key", "")!!.ifEmpty { if (id == "openai") openAiKeyFromModels() else if (id == "gemini") geminiKeyFromModels() else "" },
             model = prefs.getString("tts_${id}_model", "")!!.ifEmpty { preset.defaultModel },
             voice = prefs.getString("tts_${id}_voice", null) ?: preset.defaultVoice,
             baseUrl = if (preset.editableUrl) prefs.getString("tts_${id}_url", "")!!.ifEmpty { preset.defaultBaseUrl } else preset.defaultBaseUrl,
@@ -237,6 +238,10 @@ class Settings(context: Context) {
     /** Re-use the key of an OpenAI model the user already added, so they don't have to paste it twice. */
     private fun openAiKeyFromModels(): String =
         modelsInOrder().filter { it.providerId == "openai" }.firstNotNullOfOrNull { it.toConfig().apiKey.ifBlank { null } }.orEmpty()
+
+    /** Re-use the key of a Gemini model the user already added, so they don't have to paste it twice. */
+    private fun geminiKeyFromModels(): String =
+        modelsInOrder().filter { it.providerId == "gemini" }.firstNotNullOfOrNull { it.toConfig().apiKey.ifBlank { null } }.orEmpty()
 
     // ---- Conversation ----
 
@@ -259,7 +264,7 @@ class Settings(context: Context) {
 
     /** "en" = offline English recognizer; "hi" = Google recognizer in Hindi (also understands Hinglish). */
     var speechLanguage: String
-        get() = prefs.getString("speech_lang", "en") ?: "en"
+        get() = prefs.getString("speech_lang", "hi") ?: "hi"
         set(v) = prefs.edit().putString("speech_lang", if (v == "hi") "hi" else "en").apply()
 
     /** Ask before placing calls or sending messages. */
@@ -358,6 +363,11 @@ val CLOUD_VOICES = listOf(
         "fish", "Fish Audio", "s2.1-pro", "", "https://api.fish.audio/v1",
         keyHint = R.string.fish_key_hint,
         voiceHint = R.string.fish_voice_hint,
+    ),
+    CloudVoicePreset(
+        "gemini", "Google Gemini", "gemini-2.5-flash-preview-tts", "Kore", "https://generativelanguage.googleapis.com/v1beta",
+        keyHint = R.string.gemini_key_hint,
+        voiceHint = R.string.gemini_voice_hint,
     ),
     CloudVoicePreset(
         "custom", "Custom", "tts-1", "alloy", "https://192.168.1.10:8880/v1",

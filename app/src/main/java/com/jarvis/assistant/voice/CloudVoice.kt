@@ -2,6 +2,7 @@ package com.jarvis.assistant.voice
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import com.jarvis.assistant.CloudVoiceConfig
 import okhttp3.Call
@@ -15,9 +16,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Text-to-speech from a cloud provider (OpenAI, ElevenLabs, Fish Audio, or any OpenAI-compatible
- * server). Asks for raw PCM and plays it as it streams in, so Jarvis starts talking within a moment
- * instead of waiting for the whole clip.
+ * Text-to-speech from a cloud provider (Gemini, OpenAI, ElevenLabs, Fish Audio, or any
+ * OpenAI-compatible server). Asks for raw PCM and plays it as it streams in, so Jarvis starts
+ * talking within a moment instead of waiting for the whole clip.
+ * Personal build: Gemini TTS is the default Hindi (hi-IN) voice. It returns JSON with base64
+ * 24 kHz PCM, not a raw PCM stream, so it has its own speakGemini() path below.
  */
 class CloudVoice(client: OkHttpClient = OkHttpClient()) {
     private val main = Handler(Looper.getMainLooper())
@@ -39,6 +42,11 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
      * Neither runs if the speech is interrupted.
      */
     fun speak(config: CloudVoiceConfig, text: String, speed: Float, onDone: () -> Unit, onFail: (String) -> Unit) {
+        // Gemini TTS returns JSON with base64 PCM, not a raw PCM stream.
+        if (config.id == "gemini") {
+            speakGemini(config, text, onDone, onFail)
+            return
+        }
         val ticket = AudioOut.interrupt()
         call?.cancel()
         val (request, rate) = try {
@@ -87,6 +95,85 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             } finally {
                 waitingForAudio.set(false)
                 main.removeCallbacks(timeout)
+            }
+            main.post {
+                if (AudioOut.isCurrent(ticket) && !c.isCanceled()) {
+                    lastError = failure
+                    if (failure == null) onDone() else onFail(failure)
+                }
+            }
+        }
+    }
+
+    /**
+     * Gemini TTS (personal build, default Hindi voice).
+     * POST {baseUrl}/models/{model}:generateContent?key={apiKey} with
+     * generationConfig.responseModalities=["AUDIO"] and speechConfig voiceName.
+     * The reply is JSON: candidates[0].content.parts[].inlineData.data is base64
+     * 16-bit PCM at 24 kHz. The same Gemini API key as the Gemini LLM model is
+     * reused (see Settings.geminiKeyFromModels), so the user pastes it once.
+     * Hindi works by speaking Hindi text (Devanagari / Hinglish); the voice
+     * (Kore, Puck, Zephyr, Charon, ...) speaks hi-IN when the text is Hindi.
+     */
+    private fun speakGemini(config: CloudVoiceConfig, text: String, onDone: () -> Unit, onFail: (String) -> Unit) {
+        if (config.apiKey.isBlank()) {
+            val error = "Add your Gemini API key in Settings to use the Gemini Hindi voice."
+            lastError = error
+            main.post { onFail(error) }
+            return
+        }
+        val ticket = AudioOut.interrupt()
+        call?.cancel()
+        val json = "application/json".toMediaType()
+        val body = JSONObject()
+            .put("contents", org.json.JSONArray().put(
+                JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", text)))
+            ))
+            .put("generationConfig", JSONObject()
+                .put("responseModalities", org.json.JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject()
+                    .put("voiceConfig", JSONObject()
+                        .put("prebuiltVoiceConfig", JSONObject()
+                            .put("voiceName", config.voice.ifBlank { "Kore" })))))
+        val model = config.model.ifBlank { "gemini-2.5-flash-preview-tts" }
+        val request = Request.Builder()
+            .url("${config.baseUrl.trimEnd('/')}/models/$model:generateContent?key=${config.apiKey}")
+            .post(body.toString().toRequestBody(json))
+            .build()
+        val c = http.newCall(request)
+        call = c
+        worker.execute {
+            val failure: String? = try {
+                c.execute().use { response ->
+                    val responseBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        problem(config, response.code, responseBody)
+                    } else {
+                        val data = runCatching {
+                            val root = JSONObject(responseBody)
+                            val parts = root.getJSONArray("candidates")
+                                .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                            var found: String? = null
+                            for (i in 0 until parts.length()) {
+                                val inline = parts.getJSONObject(i).optJSONObject("inlineData")
+                                if (inline != null) { found = inline.optString("data"); break }
+                            }
+                            found
+                        }.getOrNull()
+                        if (data.isNullOrBlank()) {
+                            "Gemini returned no audio."
+                        } else {
+                            val pcm = Base64.decode(data, Base64.DEFAULT)
+                            val player = AudioOut.Playback(ticket)
+                            if (player.writePcm16(pcm, pcm.size, 24000)) player.finish()
+                            null
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (!AudioOut.isCurrent(ticket) || c.isCanceled()) return@execute
+                Log.w(TAG, "gemini voice failed", e)
+                "Couldn't reach Gemini: ${e.message ?: e.javaClass.simpleName}"
             }
             main.post {
                 if (AudioOut.isCurrent(ticket) && !c.isCanceled()) {
